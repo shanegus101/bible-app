@@ -59,8 +59,70 @@ strong {
 
 /* Ensure mobile dropdown options wrap cleanly and never clip on the right */
 div[data-baseweb="select"] > div {
-    min-height: 44px;
+/* Use the same parchment palette for current and legacy Streamlit selectboxes. */
+:root {
+    --heirloom-select-paper: #FFF9EF;
+    --heirloom-select-ink: #2C221E;
+    --heirloom-select-hover: #F2DCC1;
+    --heirloom-select-selected: #E8CEAD;
+    --heirloom-select-border: #94765A;
 }
+
+[data-testid="stSelectbox"] :is([role="group"], .react-aria-Group),
+[data-testid="stSelectbox"] [data-baseweb="select"] > div {
+    color-scheme: light;
+    min-height: 44px;
+    background-color: var(--heirloom-select-paper) !important;
+    border-color: var(--heirloom-select-border) !important;
+}
+
+[data-testid="stSelectbox"] :is([role="group"], .react-aria-Group):focus-within,
+[data-testid="stSelectbox"] [data-baseweb="select"]:focus-within > div {
+    outline: 2px solid #7E5835;
+    outline-offset: 1px;
+}
+
+[data-testid="stSelectbox"] :is(input, svg),
+[data-testid="stSelectbox"] [data-baseweb="select"] :is(div, span) {
+    color: var(--heirloom-select-ink) !important;
+}
+
+[data-testid="stSelectbox"] input {
+    background-color: transparent;
+    caret-color: var(--heirloom-select-ink);
+}
+
+[data-testid="stSelectboxVirtualDropdown"],
+[data-testid="stSelectboxVirtualDropdown"] [role="listbox"],
+[data-baseweb="popover"] [role="listbox"],
+[data-baseweb="popover"]:has([role="listbox"]) {
+    color-scheme: light;
+    background-color: var(--heirloom-select-paper) !important;
+    color: var(--heirloom-select-ink) !important;
+}
+
+:is([data-testid="stSelectboxVirtualDropdown"], [data-baseweb="popover"] [role="listbox"])
+    :is([role="option"], li) {
+    background-color: var(--heirloom-select-paper) !important;
+    color: var(--heirloom-select-ink) !important;
+}
+
+:is([data-testid="stSelectboxVirtualDropdown"], [data-baseweb="popover"] [role="listbox"])
+    :is([role="option"], li) :is(div, span, p) {
+    color: var(--heirloom-select-ink) !important;
+}
+
+:is([data-testid="stSelectboxVirtualDropdown"], [data-baseweb="popover"] [role="listbox"])
+    :is([role="option"], li):is([aria-selected="true"], [data-selected="true"]) {
+    background-color: var(--heirloom-select-selected) !important;
+}
+
+:is([data-testid="stSelectboxVirtualDropdown"], [data-baseweb="popover"] [role="listbox"])
+    :is([role="option"], li):is(:hover, :focus-visible, [data-focused="true"], [data-hovered="true"]) {
+    background-color: var(--heirloom-select-hover) !important;
+}
+
+/* Preserve wrapping in the legacy menu on narrow screens. */
 div[data-baseweb="popover"] li,
 ul[data-testid="stSelectboxVirtualDropdown"] li,
 ul[data-testid="stSelectboxVirtualDropdown"] li div,
