@@ -1,19 +1,20 @@
-"""Select source-backed Bible references and validate generated study notes."""
 """Select source-backed Bible references and validate generated study notes.
 
-The accompanying cross-references.zip is the unchanged December 7, 2026 snapshot
-from OpenBible.info (https://www.openbible.info/labs/cross-references/), licensed
-under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). The app selects a
-subset of its links and displays excerpts from the King James Version.
+The cross-reference table is from OpenBible.info (https://www.openbible.info/labs/cross-references/)
+and licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). The app
+selects a subset of the links and displays excerpts from the King James Version.
 """
 
-import csv
 import json
 import re
 from dataclasses import dataclass
+from http.client import HTTPException
+from io import BytesIO
 from itertools import groupby
 from pathlib import Path
-from zipfile import ZipFile
+from urllib.request import urlopen
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import error as CompressionError
 
 
 OSIS_BOOKS = tuple("""
@@ -23,8 +24,12 @@ Matt Mark Luke John Acts Rom 1Cor 2Cor Gal Eph Phil Col 1Thess 2Thess 1Tim 2Tim 
 Jas 1Pet 2Pet 1John 2John 3John Jude Rev
 """.split())
 BOOK_INDEX = {name: index for index, name in enumerate(OSIS_BOOKS)}
-REFERENCE_ARCHIVE = Path(__file__).parent / "data" / "cross-references.zip"
 REFERENCE_ARCHIVE = Path(__file__).with_name("cross-references.zip")
+REFERENCE_TABLE = "cross_references.txt"
+REFERENCE_URL = "https://a.openbible.info/data/cross-references.zip"
+MAX_ARCHIVE_BYTES = 4_000_000
+MAX_TABLE_BYTES = 12_000_000
+OSIS_LOCATION = re.compile(r"([1-3]?[A-Za-z]{2,5})\.([1-9][0-9]{0,2})\.([1-9][0-9]{0,2})")
 APPROACHES = (
     "literary detail", "movement of the story", "historical setting", "biblical echo",
     "the author's argument", "prayer and practice",
@@ -51,26 +56,78 @@ class CrossReference:
 
 
 def load_reference_index(path=REFERENCE_ARCHIVE):
+    """Use a local table or ZIP if available, otherwise fetch the public archive."""
+    path = Path(path)
+    table = path if path.suffix.lower() == ".txt" else path.with_name(REFERENCE_TABLE)
+    if table.is_file():
+        if table.stat().st_size > MAX_TABLE_BYTES:
+            raise ValueError("Cross-reference table exceeds the size limit")
+        with table.open("rb") as source:
+            return _index_reference_rows(source)
+
+    if path.is_file() and path.suffix.lower() == ".zip":
+        if path.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise ValueError("Cross-reference archive exceeds the size limit")
+        return _index_reference_archive(path)
+
+    try:
+        with urlopen(REFERENCE_URL, timeout=8) as response:
+            if response.status != 200 or response.geturl() != REFERENCE_URL:
+                raise OSError("Unexpected response from the cross-reference source")
+            payload = response.read(MAX_ARCHIVE_BYTES + 1)
+    except HTTPException as error:
+        raise OSError("Cross-reference download was interrupted") from error
+    if len(payload) > MAX_ARCHIVE_BYTES:
+        raise ValueError("Cross-reference archive exceeds the size limit")
+    return _index_reference_archive(BytesIO(payload))
+
+
+def _index_reference_archive(path_or_buffer):
+    try:
+        with ZipFile(path_or_buffer) as archive:
+            table = archive.getinfo(REFERENCE_TABLE)
+            if (table.file_size > MAX_TABLE_BYTES or table.flag_bits & 1
+                    or table.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
+                raise ValueError("Unsupported cross-reference archive")
+            with archive.open(table) as source:
+                return _index_reference_rows(source)
+    except (KeyError, EOFError, CompressionError) as error:
+        raise ValueError("Invalid cross-reference archive") from error
+
+
+def _index_reference_rows(source):
     """Keep up to eight positively ranked, short links from each source verse."""
+    rows = (
+        line.decode("utf-8-sig").rstrip("\r\n").split("\t", 3)
+        for line in source if len(line) <= 256
+    )
+    if next(rows, [])[:3] != ["From Verse", "To Verse", "Votes"]:
+        raise ValueError("Invalid cross-reference table header")
+
     index = {}
-    with ZipFile(path) as archive, archive.open("cross_references.txt") as raw:
-        rows = csv.reader((line.decode("utf-8-sig") for line in raw), delimiter="\t")
-        next(rows)  # Column names and source attribution
-        for source, links in groupby(rows, key=lambda row: row[0]):
-            best_by_chapter = {}
-            source_chapter = source.rsplit(".", 1)[0]
-            for _, target, score in links:
-                votes = int(score)
-                first, _, last = target.partition("-")
-                target_chapter, start = first.rsplit(".", 1)
-                end_chapter, end = last.rsplit(".", 1) if last else (target_chapter, start)
-                if (votes <= 0 or target_chapter == source_chapter or end_chapter != target_chapter
-                        or not 0 <= int(end) - int(start) < 8):
-                    continue
-                best = best_by_chapter.get(target_chapter)
-                if best is None or votes > best[0]:
-                    best_by_chapter[target_chapter] = (votes, target)
-            index[source] = tuple(sorted(best_by_chapter.values(), reverse=True)[:8])
+    data = (row for row in rows if len(row) == 3)
+    for source_verse, links in groupby(data, key=lambda row: row[0]):
+        origin = OSIS_LOCATION.fullmatch(source_verse)
+        if not origin or origin[1] not in BOOK_INDEX:
+            continue
+
+        best_by_chapter = {}
+        for _, target, score in links:
+            if not 1 <= len(score) <= 6 or not score.isascii() or not score.isdecimal():
+                continue
+            votes = int(score)
+            first, separator, last = target.partition("-")
+            start = OSIS_LOCATION.fullmatch(first)
+            end = OSIS_LOCATION.fullmatch(last) if separator else start
+            if (votes <= 0 or not start or not end or start[1] not in BOOK_INDEX
+                    or start.group(1, 2) == origin.group(1, 2) or start.group(1, 2) != end.group(1, 2)
+                    or not 0 <= int(end[3]) - int(start[3]) < 8):
+                continue
+            target_chapter = start.group(1, 2)
+            best = best_by_chapter.get(target_chapter)
+            if best is None or votes > best[0]:
+                best_by_chapter[target_chapter] = (votes, target)
+        index[source_verse] = tuple(sorted(best_by_chapter.values(), reverse=True)[:8])
     return index
 
 
