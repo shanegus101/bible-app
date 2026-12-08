@@ -67,6 +67,12 @@ h1, h2, h3, h4 {
     --heirloom-select-border: #94765A;
 }
 
+/* Field labels render in their own Markdown element above the selectbox. */
+[data-testid="stSelectbox"] [data-testid="stWidgetLabel"],
+[data-testid="stSelectbox"] [data-testid="stWidgetLabel"] :is(p, span) {
+    color: var(--heirloom-select-ink) !important;
+}
+
 [data-testid="stSelectbox"] :is([role="group"], .react-aria-Group),
 [data-testid="stSelectbox"] [data-baseweb="select"] > div {
     color-scheme: light;
