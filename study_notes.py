@@ -1,4 +1,11 @@
 """Select source-backed Bible references and validate generated study notes."""
+"""Select source-backed Bible references and validate generated study notes.
+
+The accompanying cross-references.zip is the unchanged December 7, 2026 snapshot
+from OpenBible.info (https://www.openbible.info/labs/cross-references/), licensed
+under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). The app selects a
+subset of its links and displays excerpts from the King James Version.
+"""
 
 import csv
 import json
@@ -17,6 +24,7 @@ Jas 1Pet 2Pet 1John 2John 3John Jude Rev
 """.split())
 BOOK_INDEX = {name: index for index, name in enumerate(OSIS_BOOKS)}
 REFERENCE_ARCHIVE = Path(__file__).parent / "data" / "cross-references.zip"
+REFERENCE_ARCHIVE = Path(__file__).with_name("cross-references.zip")
 APPROACHES = (
     "literary detail", "movement of the story", "historical setting", "biblical echo",
     "the author's argument", "prayer and practice",
