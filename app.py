@@ -232,6 +232,13 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     font-style: italic;
 }
 
+.study-lens-description {
+    color: #73583F;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin: 0;
+}
+
 .crossref-reading {
     margin: 0.75rem 0 0;
     padding-left: 0.9rem;
@@ -371,7 +378,29 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
 div[data-testid="stExpander"] {
     background-color: #FFFDF9;
     border-radius: 14px;
-    border: 1px solid #E6D7C3;
+}
+
+[data-testid="stExpander"] > details {
+    border-color: #E6D7C3 !important;
+    border-radius: inherit;
+}
+
+[data-testid="stExpander"] details > summary {
+    background-color: #F4E4CF !important;
+    color: var(--heirloom-select-ink) !important;
+}
+
+[data-testid="stExpander"] details > summary :is(div, p, span, svg, strong) {
+    color: inherit !important;
+}
+
+[data-testid="stExpander"] details > summary:hover {
+    background-color: var(--heirloom-select-hover) !important;
+}
+
+[data-testid="stExpander"] details > summary:focus-visible {
+    outline: 2px solid #795232;
+    outline-offset: -2px;
 }
 </style>
 """)
@@ -407,7 +436,12 @@ BIBLE_STRUCTURE_FILE = "bible_structure_kjv.json"
 SECTIONS_CACHE_FILE = "sections_cache_v5.json"
 LAST_STATE_FILE = "last_reading_spot.json"
 TRANSLATION_OPTIONS = ["NASB", "ESV", "BSB", "KJV"]
-STUDY_LENSES = ["Let the passage lead", "Read closely", "Trace connections", "Reflect and apply"]
+STUDY_LENSES = {
+    "Let the passage lead": "Follow what stands out in these verses, such as a main idea or a turning point.",
+    "Read closely": "Look at key words, repeated phrases, and shifts in voice to see how the passage makes its point.",
+    "Trace connections": "See how a related Bible passage can shed light on a specific detail in these verses.",
+    "Reflect and apply": "Consider a question or a concrete practice drawn from these verses.",
+}
 
 @st.cache_data(show_spinner=False)
 def load_bible_structure():
@@ -970,9 +1004,10 @@ for index, item in enumerate(history):
 if remaining:
     section = sections[st.session_state.current_chunk]
     lens = st.selectbox(
-        "Study lens", STUDY_LENSES, key="study_lens",
-        help="Choose what to focus on in the next study note.",
+        "Study lens", tuple(STUDY_LENSES), key="study_lens",
+        help="\n".join(f"- **{name}**. {description}" for name, description in STUDY_LENSES.items()),
     )
+    st.html(f'<p class="study-lens-description" role="status">{escape(STUDY_LENSES[lens])}</p>')
     st.button(
         f"Read {format_dropdown_label(section)}  \u2192",
         use_container_width=True, on_click=begin_section, args=(section, lens),
