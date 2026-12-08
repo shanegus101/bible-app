@@ -24,7 +24,7 @@ from study_notes import (
 st.set_page_config(page_title="Heirloom Bible Study", page_icon="📜", layout="centered")
 
 # --- CUSTOM VINTAGE / HEIRLOOM CSS ---
-st.markdown("""
+st.html("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600&display=swap');
 
@@ -35,6 +35,7 @@ header {visibility: hidden;}
 .stApp {
     background-color: #FAF6F0;
     color: #2C221E;
+    font-family: 'Inter', sans-serif;
 }
 
 h1, h2, h3, h4 {
@@ -45,20 +46,18 @@ h1, h2, h3, h4 {
     margin-top: 0.6rem !important;
 }
 
-p, li, div {
+:where(.stMarkdown, .vintage-card, .insight-card, .crossref-reading) :is(p, li) {
     font-family: 'Inter', sans-serif;
     color: #3D3228;
     line-height: 1.68;
     font-size: 0.97rem;
 }
 
-strong {
+:where(.stMarkdown, .vintage-card, .insight-card) strong {
     color: #231A14;
     font-weight: 600;
 }
 
-/* Ensure mobile dropdown options wrap cleanly and never clip on the right */
-div[data-baseweb="select"] > div {
 /* Use the same parchment palette for current and legacy Streamlit selectboxes. */
 :root {
     --heirloom-select-paper: #FFF9EF;
@@ -330,7 +329,7 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     .study-wait .study-wait-label { font-size: 1.22rem; }
 }
 
-.stButton > button {
+.stButton button {
     background: linear-gradient(135deg, #8C6239 0%, #6E4B2A 100%) !important;
     color: #FAF6F0 !important;
     border: none !important;
@@ -343,10 +342,24 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     box-shadow: 0 4px 12px rgba(110, 75, 42, 0.2) !important;
 }
 
-.stButton > button p {
-    color: #FAF6F0 !important;
-    font-family: 'Cormorant Garamond', Georgia, serif !important;
-    font-size: 1.2rem !important;
+.stButton button :is(div, p, span, strong) {
+    color: inherit !important;
+    font: inherit !important;
+}
+
+.st-key-open_scripture button {
+    background: #633D22 !important;
+    color: #FFF9EF !important;
+    min-height: 48px;
+}
+
+.st-key-open_scripture button:hover {
+    background: #52311C !important;
+}
+
+.st-key-open_scripture button:focus-visible {
+    outline: 2px solid #795232;
+    outline-offset: 3px;
 }
 
 div[data-testid="stExpander"] {
@@ -355,7 +368,7 @@ div[data-testid="stExpander"] {
     border: 1px solid #E6D7C3;
 }
 </style>
-""", unsafe_allow_html=True)
+""")
 
 
 @contextmanager
@@ -848,7 +861,7 @@ if not st.session_state.study_started:
     chosen_sec_label = st.selectbox("Starting Section", section_labels, index=0)
     chosen_sec_idx = section_labels.index(chosen_sec_label)
 
-    if st.button("Open Scripture  →", use_container_width=True):
+    if st.button("Open Scripture  →", type="primary", key="open_scripture", use_container_width=True):
         save_reading_progress(
             chosen_book_name, chosen_chap_num, chosen_sec_idx, chosen_trans,
             chapter_text=(chap_verses, preview_translation),
