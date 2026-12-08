@@ -1,10 +1,24 @@
-import streamlit as st
-import requests
+from contextlib import contextmanager
+from html import escape, unescape
 import json
 import os
 import re
 import time
-from groq import Groq
+from zipfile import BadZipFile
+
+import requests
+import streamlit as st
+from groq import APIConnectionError, APIStatusError, Groq
+
+from study_notes import (
+    STUDY_SYSTEM_PROMPT,
+    build_study_prompt,
+    format_verses,
+    load_reference_index,
+    parse_study,
+    select_references,
+    verse_range,
+)
 
 # --- PAGE SETUP ---
 st.set_page_config(page_title="Heirloom Bible Study", page_icon="📜", layout="centered")
@@ -73,7 +87,7 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     font-size: 0.72rem;
     letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: #8C735B;
+    color: #73583F;
     margin-bottom: 6px;
     font-weight: 600;
 }
@@ -100,7 +114,7 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
 
 .vintage-verse-num {
     font-size: 0.85rem;
-    color: #9C7A54;
+    color: #785637;
     vertical-align: super;
     font-family: 'Inter', sans-serif;
     font-weight: 600;
@@ -112,7 +126,7 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     font-size: 0.75rem;
     letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: #8C735B;
+    color: #73583F;
     font-weight: 600;
 }
 
@@ -123,6 +137,135 @@ ul[data-testid="stSelectboxVirtualDropdown"] li span {
     margin-bottom: 30px;
     border: 1px solid #EFE6D8;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.03);
+}
+
+.insight-card h3 {
+    font-size: 1.52rem;
+    line-height: 1.2;
+    margin-bottom: 0.4rem;
+}
+
+.insight-card p:last-child { margin-bottom: 0; }
+
+.chapter-complete {
+    text-align: center;
+    margin: 1.5rem 0 0.75rem;
+    font: italic 700 1.55rem 'Cormorant Garamond', Georgia, serif;
+    color: #6E4B2A;
+}
+
+[data-testid="stProgress"] [role="progressbar"] > div > div {
+    background: linear-gradient(90deg, #9B754C, #B78952);
+}
+
+.study-reflection {
+    border-left: 2px solid #BA915F;
+    padding-left: 0.9rem;
+    margin: 1rem 0 0;
+    font-style: italic;
+}
+
+.crossref-reading {
+    margin: 0.75rem 0 0;
+    padding-left: 0.9rem;
+    border-left: 1px solid #D8B891;
+}
+
+.crossref-reading p {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-size: 1.2rem;
+    line-height: 1.4;
+    margin-bottom: 0.35rem;
+}
+
+.study-wait {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 1.05rem;
+    padding: 1rem 1.15rem;
+    border: 1px solid #E6D2B5;
+    border-radius: 18px;
+    background: linear-gradient(117deg, #FFFDF8, #F6E8D6);
+    box-shadow: 0 4px 20px #6E4B2A14;
+    animation: study-arrive 240ms ease-out both;
+}
+
+.study-wait::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #C89C61, transparent);
+    animation: study-sweep 2.7s ease-in-out infinite;
+}
+
+.study-wait .study-wait-label {
+    margin: 0;
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-size: 1.4rem;
+    font-weight: 700;
+    line-height: 1.13;
+}
+
+.study-book {
+    position: relative;
+    flex: 0 0 3.5rem;
+    height: 3rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    perspective: 100px;
+}
+
+.study-leaf {
+    display: block;
+    height: 2.1rem;
+    border: 1px solid #9D7147;
+    background: repeating-linear-gradient(#FFF8EC 0 4px, #DBC09F 4px 5px, #FFF8EC 5px 7px);
+    box-shadow: inset 0 0 0 4px #FFF8EC, 0 2px 0 #B78A56;
+}
+
+.study-leaf:first-child { border-radius: 5px 1px 1px 5px; transform: skewY(7deg); }
+.study-leaf:nth-child(2) { border-radius: 1px 5px 5px 1px; transform: skewY(-7deg); }
+
+.study-leaf:last-child {
+    position: absolute;
+    inset: 0.45rem auto auto 50%;
+    width: 50%;
+    border-radius: 1px 5px 5px 1px;
+    transform-origin: left center;
+    animation: study-turn 1.9s ease-in-out infinite;
+}
+
+@keyframes study-arrive {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes study-turn {
+    0% { opacity: 0; transform: skewY(-7deg) rotateY(0deg); }
+    12% { opacity: 1; }
+    48% { opacity: 1; transform: rotateY(-95deg); }
+    78% { opacity: 0; transform: skewY(-7deg) rotateY(-177deg); }
+    100% { opacity: 0; transform: rotateY(-177deg); }
+}
+
+@keyframes study-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .study-wait { animation: none; }
+    .study-leaf:last-child, .study-wait::after { display: none; }
+}
+
+@media (max-width: 520px) {
+    .vintage-card, .insight-card { padding: 20px 17px; }
+    .study-wait { gap: 0.8rem; padding: 0.85rem; }
+    .study-wait .study-wait-label { font-size: 1.22rem; }
 }
 
 .stButton > button {
@@ -152,28 +295,50 @@ div[data-testid="stExpander"] {
 </style>
 """, unsafe_allow_html=True)
 
+
+@contextmanager
+def study_loading(label):
+    slot = st.empty()
+    slot.html(f"""
+    <div class="study-wait" role="status" aria-atomic="true">
+        <span class="study-book" aria-hidden="true">
+            <span class="study-leaf"></span><span class="study-leaf"></span><span class="study-leaf"></span>
+        </span>
+        <p class="study-wait-label">{escape(label)}</p>
+    </div>
+    """)
+    try:
+        yield
+    finally:
+        slot.empty()
+
+
 # --- APP HEADER ---
-st.markdown("<div style='text-align: center; padding-top: 10px;'>", unsafe_allow_html=True)
-st.markdown("<div class='vintage-label' style='margin-bottom: 4px;'>HEIRLOOM EDITION</div>", unsafe_allow_html=True)
-st.markdown("<h1 style='text-align: center; font-size: 2.5rem; margin-top: 0; padding-top: 0;'>Scripture & Study</h1>", unsafe_allow_html=True)
-st.markdown("</div>", unsafe_allow_html=True)
+st.html("""
+<div style="text-align: center; padding-top: 10px;">
+    <div class="vintage-label" style="margin-bottom: 4px;">Heirloom Edition</div>
+    <h1 style="font-size: 2.5rem; padding-top: 0;">Scripture &amp; Study</h1>
+</div>
+""")
 
 # --- LOAD BIBLE STRUCTURE & NASB/ESV TEXT ENGINE ---
 BIBLE_STRUCTURE_FILE = "bible_structure_kjv.json"
 SECTIONS_CACHE_FILE = "sections_cache_v5.json"
-CHAPTER_TEXT_CACHE_FILE = "chapter_text_cache.json"
 LAST_STATE_FILE = "last_reading_spot.json"
+TRANSLATION_OPTIONS = ["NASB", "ESV", "BSB", "KJV"]
+STUDY_LENSES = ["Let the passage lead", "Read closely", "Trace connections", "Reflect and apply"]
 
-@st.cache_data
+@st.cache_data(show_spinner=False)
 def load_bible_structure():
     if not os.path.exists(BIBLE_STRUCTURE_FILE):
         url = "https://raw.githubusercontent.com/thiagobodruk/bible/master/json/en_kjv.json"
         response = requests.get(url, timeout=15)
+        response.raise_for_status()
         data = json.loads(response.content.decode('utf-8-sig'))
         with open(BIBLE_STRUCTURE_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f)
     else:
-        with open(BIBLE_STRUCTURE_FILE, "r", encoding="utf-8") as f:
+        with open(BIBLE_STRUCTURE_FILE, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     return data
 
@@ -181,7 +346,8 @@ def load_json_cache(filepath):
     if os.path.exists(filepath):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
         except Exception:
             return {}
     return {}
@@ -193,48 +359,68 @@ def save_json_cache(filepath, cache_dict):
     except Exception:
         pass
 
-def clean_verse_html(raw_text):
+def clean_verse_text(raw_text):
     text = re.sub(r'<S>\d+</S>', '', raw_text)
-    text = re.sub(r'<sup>.*?</sup>', '', text)
-    text = re.sub(r'<[\^>]+>', '', text)
-    text = re.sub(r'\s+', ' ', text).strip()
-    return text
+    text = re.sub(r'<sup\b[^>]*>.*?</sup>', '', text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r'<[^<>]*>', '', text)
+    return " ".join(unescape(text).split())
 
-bible_data = load_bible_structure()
-book_names = [book['name'] for book in bible_data]
 
-if "chapter_text_cache" not in st.session_state:
-    st.session_state.chapter_text_cache = load_json_cache(CHAPTER_TEXT_CACHE_FILE)
+try:
+    bible_data = load_bible_structure()
+except (OSError, ValueError, requests.RequestException):
+    st.error("The Bible text is temporarily unavailable. Reload the page to try again.")
+    st.stop()
+book_names = [book["name"] for book in bible_data]
 
-def get_chapter_verses(book_name, chapter_num, translation="NASB"):
-    cache_key = f"{translation}_{book_name}_{chapter_num}"
-    if cache_key in st.session_state.chapter_text_cache:
-        cached = st.session_state.chapter_text_cache[cache_key]
-        return [clean_verse_html(v) for v in cached]
 
-    book_idx = book_names.index(book_name) + 1
+@st.cache_data(show_spinner=False, ttl=300, max_entries=256)
+def fetch_translation(translation, book_number, chapter):
+    """Use the provider's verse numbers even when the edition skips one."""
     try:
-        url = f"https://bolls.life/get-text/{translation}/{book_idx}/{chapter_num}/"
-        resp = requests.get(url, timeout=8)
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, list) and len(data) > 0:
-                cleaned_verses = [clean_verse_html(item.get("text", "")) for item in data]
-                st.session_state.chapter_text_cache[cache_key] = cleaned_verses
-                save_json_cache(CHAPTER_TEXT_CACHE_FILE, st.session_state.chapter_text_cache)
-                return cleaned_verses
-    except Exception:
-        pass
+        url = f"https://bolls.life/get-text/{translation}/{book_number}/{chapter}/"
+        response = requests.get(url, timeout=(3, 6), allow_redirects=False)
+        if response.status_code != 200:
+            return None
+        data = response.json()
+    except (requests.RequestException, ValueError):
+        return None
 
-    book_obj = next(b for b in bible_data if b['name'] == book_name)
-    return book_obj['chapters'][chapter_num - 1]
+    if not isinstance(data, list) or not 1 <= len(data) <= 200:
+        return None
+    numbered = {}
+    for item in data:
+        if not isinstance(item, dict):
+            return None
+        number, raw_text = item.get("verse"), item.get("text")
+        if (type(number) is not int or not 1 <= number <= 200 or number in numbered
+                or not isinstance(raw_text, str) or len(raw_text) > 4000):
+            return None
+        numbered[number] = clean_verse_text(raw_text)
+    if any(numbered.values()):
+        return tuple(numbered.get(number, "") for number in range(1, max(numbered) + 1))
+    return None
+
+
+def get_chapter_verses(book, chapter, translation):
+    book_index = book_names.index(book)
+    if translation != "KJV":
+        verses = fetch_translation(translation, book_index + 1, chapter)
+        if verses:
+            return verses, translation
+    kjv = bible_data[book_index]["chapters"][chapter - 1]
+    return tuple(clean_verse_text(text) for text in kjv), "KJV"
+
 
 # --- API KEY HANDLING ---
 api_keys = []
-for secret_name in ["shanesapi", "shanesapi2", "backup_api"]:
-    val = st.secrets.get(secret_name, None)
-    if val and val.strip():
-        api_keys.append(val.strip())
+try:
+    for secret_name in ["shanesapi", "shanesapi2", "backup_api"]:
+        val = st.secrets.get(secret_name)
+        if isinstance(val, str) and val.strip():
+            api_keys.append(val.strip())
+except FileNotFoundError:
+    pass
 
 if not api_keys and st.session_state.get("user_api_key"):
     api_keys.append(st.session_state.get("user_api_key"))
@@ -252,19 +438,22 @@ query_book = st.query_params.get("book", None)
 query_chapter = st.query_params.get("chapter", None)
 query_trans = st.query_params.get("trans", None)
 
-if "translation" not in st.session_state:
-    st.session_state.translation = query_trans or saved_spot.get("trans", "NASB")
+if st.session_state.get("translation") not in TRANSLATION_OPTIONS:
+    saved_translation = saved_spot.get("trans", "NASB")
+    st.session_state.translation = query_trans if query_trans in TRANSLATION_OPTIONS else (
+        saved_translation if saved_translation in TRANSLATION_OPTIONS else "NASB"
+    )
 
 if "study_started" not in st.session_state:
-    if query_book in book_names and query_chapter and query_chapter.isdigit():
+    if query_book in book_names and query_chapter and re.fullmatch(r"[0-9]{1,3}", query_chapter):
         b_obj = next(b for b in bible_data if b['name'] == query_book)
         c_num = max(1, min(int(query_chapter), len(b_obj['chapters'])))
         st.session_state.selected_book_name = query_book
         st.session_state.selected_chapter_num = c_num
         st.session_state.study_started = True
-    elif saved_spot.get("book") in book_names and saved_spot.get("chapter"):
+    elif saved_spot.get("book") in book_names and type(saved_spot.get("chapter")) is int:
         st.session_state.selected_book_name = saved_spot["book"]
-        st.session_state.selected_chapter_num = int(saved_spot["chapter"])
+        st.session_state.selected_chapter_num = max(1, saved_spot["chapter"])
         st.session_state.study_started = False  # Pre-fills their last book/chapter on the Welcome Card
     else:
         st.session_state.selected_book_name = "Matthew"
@@ -273,14 +462,15 @@ if "study_started" not in st.session_state:
 
 if "current_chunk" not in st.session_state:
     st.session_state.current_chunk = 0
-if "history" not in st.session_state:
+if "history" not in st.session_state or any("start" not in item for item in st.session_state.history):
     st.session_state.history = []
-if "chapter_summary" not in st.session_state:
+    st.session_state.current_chunk = 0
+if not isinstance(st.session_state.get("chapter_summary"), dict):
     st.session_state.chapter_summary = None
 if "prayer_generated" not in st.session_state:
     st.session_state.prayer_generated = False
 
-def save_reading_progress(book, chapter, start_section_idx=0, translation="NASB"):
+def save_reading_progress(book, chapter, start_section_idx=0, translation="NASB", *, chapter_text=None):
     st.session_state.selected_book_name = book
     st.session_state.selected_chapter_num = chapter
     st.session_state.translation = translation
@@ -288,6 +478,11 @@ def save_reading_progress(book, chapter, start_section_idx=0, translation="NASB"
     st.session_state.history = []
     st.session_state.chapter_summary = None
     st.session_state.prayer_generated = False
+    st.session_state.summary_failed = False
+    if chapter_text is None:
+        st.session_state.pop("active_chapter_text", None)
+    else:
+        st.session_state.active_chapter_text = chapter_text
     st.session_state.study_started = True
     st.query_params["book"] = book
     st.query_params["chapter"] = str(chapter)
@@ -302,7 +497,7 @@ def get_single_best_model(client):
 
     try:
         live_ids = [m.id for m in client.models.list().data]
-    except Exception:
+    except (APIConnectionError, APIStatusError):
         live_ids = []
 
     # Ranked from highest-capability non-thinking instruct models down
@@ -338,72 +533,55 @@ def get_single_best_model(client):
         st.session_state.best_model = chat_models[0]
         return chat_models[0]
 
-    return "meta-llama/llama-4-scout-17b-16e-instruct"
+    return "llama-3.3-70b-versatile"
 
-# --- STRICT DEVOTIONAL PROMPTS & SINGLE-MODEL EXECUTION ---
-SYSTEM_PROMPT = """You are an insightful, warm, and theologically precise Bible study teacher writing a clean devotional guide.
-CRITICAL RULES:
-1. NEVER include conversational filler like "Sure, let's break down..." or "Here is the analysis".
-2. Quote ONLY from the exact Bible verses provided in the prompt. NEVER import famous quotes from parallel Gospels or other chapters (for example, do not quote Mark's "The Sabbath was made for man" when analyzing Matthew 12).
-3. Pay strict attention to WHO is speaking and TO WHOM in each verse.
-4. NEVER repeat the same verse range, action, or meaning in Sub-Theme 1 and Sub-Theme 2."""
+
+class StudyUnavailable(Exception):
+    """The study provider did not return a usable response."""
+
 
 def strip_hidden_tags(text):
-    if not text:
-        return ""
-    # Strip closed <think>...</think> and <verify>...</verify> blocks
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
-    text = re.sub(r'<verify>.*?</verify>', '', text, flags=re.DOTALL)
-    # If an unclosed <think> or <verify> tag exists before the markdown heading, slice cleanly from `###`
-    if ("<think>" in text or "<verify>" in text) and "###" in text:
-        text = "###" + text.split("###", 1)[1]
-    elif "<think>" in text:
-        text = text.split("</think>")[-1]
-    text = re.sub(r'^```(?:markdown|json)?\s*', '', text.strip())
-    text = re.sub(r'\s*```$', '', text.strip())
-    return text.strip()
+    clean = re.sub(r"<(think|verify)\b[^>]*>.*?(?:</\1\s*>|\Z)", "", text, flags=re.DOTALL | re.IGNORECASE)
+    clean = re.sub(r"^\x60{3}(?:markdown|json)?\s*|\s*\x60{3}$", "", clean.strip(), flags=re.IGNORECASE)
+    return clean.strip()
 
-def call_groq_safely(prompt, system_prompt=SYSTEM_PROMPT, temperature=0.25, max_attempts=5):
-    """Runs ONLY your account's #1 flagship model. Retries automatically on rate limits or incomplete outputs."""
-    last_error = ""
-    for attempt in range(max_attempts):
-        for current_key in api_keys:
-            client = Groq(api_key=current_key)
-            target_model = get_single_best_model(client)
-            try:
-                completion = client.chat.completions.create(
-                    model=target_model,
-                    temperature=temperature,
-                    max_tokens=4096,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt}
-                    ]
-                )
-                raw_content = completion.choices[0].message.content or ""
-                cleaned = strip_hidden_tags(raw_content)
-                if len(cleaned) > 15:
-                    return cleaned
-                else:
-                    last_error = f"Empty response from {target_model}"
-            except Exception as e:
-                last_error = str(e)
-                # If the cached model was deprecated (404), clear it so get_single_best_model refreshes immediately
-                if "404" in last_error or "model_not_found" in last_error or "decommissioned" in last_error:
-                    st.session_state.best_model = None
-                    continue
-                # If rate-limited (429), wait the exact requested seconds and retry
-                wait_match = re.search(r'try again in ([0-9.]+)s', last_error)
-                if wait_match:
-                    time.sleep(min(float(wait_match.group(1)) + 0.5, 7.0))
-                else:
-                    time.sleep(1.2 * (attempt + 1))
-                continue
 
-    st.error(f"Groq API error after {max_attempts} attempts: {last_error}")
-    st.stop()
+def call_groq_safely(prompt, system_prompt, temperature=0.3):
+    for key in api_keys:
+        with Groq(api_key=key, timeout=18, max_retries=0) as client:
+            for attempt in range(2):
+                model = get_single_best_model(client)
+                try:
+                    result = client.chat.completions.create(
+                        model=model,
+                        temperature=temperature,
+                        max_completion_tokens=4096,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": prompt},
+                        ],
+                    )
+                except APIConnectionError:
+                    break
+                except APIStatusError as error:
+                    if error.status_code == 404:
+                        st.session_state.best_model = None
+                        continue
+                    if error.status_code in (429, 502, 503):
+                        if not attempt and len(api_keys) == 1:
+                            time.sleep(0.8)
+                            continue
+                    break
 
-# --- THEMATIC SUBHEADER GENERATOR (NO "VERSES 1-15" FALLBACK; RETRIES UNTIL SUCCESS) ---
+                if result.choices:
+                    choice = result.choices[0]
+                    body = strip_hidden_tags(choice.message.content or "")
+                    if body and choice.finish_reason != "length":
+                        return body
+    raise StudyUnavailable
+
+
+# --- THEMATIC PASSAGE BREAKS ---
 def enforce_max_chunk_size(sections, max_verses=18):
     final_sections = []
     for sec in sections:
@@ -427,211 +605,149 @@ def enforce_max_chunk_size(sections, max_verses=18):
                     })
     return final_sections
 
-def is_generic_fallback(sections_list):
-    if not sections_list:
-        return True
-    for s in sections_list:
-        if re.match(r'^Verses\s+\d+', str(s.get("title", "")), re.IGNORECASE):
-            return True
-    return False
+def validate_chapter_sections(sections, verse_count):
+    if not isinstance(sections, list) or not sections:
+        return False
+    expected_start = 1
+    for section in sections:
+        if not isinstance(section, dict):
+            return False
+        start, end, title = section.get("start"), section.get("end"), section.get("title")
+        if (type(start) is not int or type(end) is not int or not start == expected_start <= end <= verse_count
+                or not isinstance(title, str) or not 1 <= len(title.strip()) <= 100
+                or re.match(r"^Verses\s+\d+", title.strip(), re.IGNORECASE)):
+            return False
+        expected_start = end + 1
+    return expected_start == verse_count + 1
 
-def get_chapter_sections(book, chapter, verses_list):
+
+def get_chapter_sections(book, chapter, verses):
     cache_key = f"{book}_{chapter}"
-    if cache_key in st.session_state.sections_cache:
-        cached_secs = st.session_state.sections_cache[cache_key]
-        if not is_generic_fallback(cached_secs):
-            return cached_secs
+    verse_count = len(verses)
+    cached = st.session_state.sections_cache.get(cache_key)
+    if validate_chapter_sections(cached, verse_count):
+        return enforce_max_chunk_size(cached)
 
-    total_verses = len(verses_list)
-    numbered_text = "\n".join([f"{i+1}. {v}" for i, v in enumerate(verses_list)])
-    
-    prompt = f"""Divide {book} Chapter {chapter} ({total_verses} verses total, from verse 1 to {total_verses}) into its natural biblical thematic subheaders (pericopes), matching standard NASB/ESV Study Bible section headings.
+    prompt = f"""Divide {book} {chapter} into short, natural thematic sections.
+Cover verse numbers 1-{verse_count} in order. Leave no overlaps or gaps, even if
+the translation omits a verse number. Prefer 4-16 verses per section, but follow
+the passage's shifts in speaker, scene, or theme. Give each section a short,
+specific title. Return a JSON array only, e.g. [{{"title":"A Shared Meal","start":1,"end":6}}].
 
-CRITICAL RULES:
-1. Cover every verse from 1 to {total_verses} in sequential order with NO gaps and NO overlaps.
-2. First section MUST start at 1. Last section MUST end at {total_verses}.
-3. Every "title" MUST be a real thematic biblical heading (2 to 4 words, under 24 characters! Examples: "John's Questions", "Tribute to John", "Woes to Cities", "Come to Me", "Lord of the Sabbath"). NEVER use verse numbers like "Verses 1-15" as a title!
-4. A typical chapter should have 3 to 6 natural pericopes (each 4 to 16 verses long).
-5. Return ONLY a valid JSON array of objects with keys "title" (string), "start" (integer), and "end" (integer). Do not include any other text.
+{format_verses(verses)}
+"""
+    with study_loading(f"Finding the reading sections in {book} {chapter}"):
+        for attempt in range(2):
+            try:
+                result = call_groq_safely(
+                    prompt, "Read biblical passages and return a JSON array of thematic sections.",
+                    temperature=0.15 + attempt * 0.15,
+                )
+            except StudyUnavailable:
+                break
+            try:
+                sections = json.loads(result)
+            except ValueError:
+                continue
+            if validate_chapter_sections(sections, verse_count):
+                validated = enforce_max_chunk_size(sections)
+                st.session_state.sections_cache[cache_key] = validated
+                save_json_cache(SECTIONS_CACHE_FILE, st.session_state.sections_cache)
+                return validated
 
-Example format:
-[
-  {{"title": "Lord of the Sabbath", "start": 1, "end": 8}},
-  {{"title": "The Withered Hand", "start": 9, "end": 14}}
-]
-
-Chapter Text:
-{numbered_text}"""
-
-    for attempt in range(5):
-        raw_resp = call_groq_safely(
-            prompt,
-            system_prompt="You are a biblical scholar and strict JSON generator. Output ONLY a valid JSON array of objects.",
-            temperature=0.1 + (attempt * 0.05)
-        )
-        try:
-            match = re.search(r'\[.*\]', raw_resp, re.DOTALL)
-            json_str = match.group(0) if match else raw_resp
-            parsed = json.loads(json_str)
-            
-            if isinstance(parsed, list) and len(parsed) > 0:
-                validated = []
-                expected_start = 1
-                for item in parsed:
-                    t = str(item.get("title", "")).strip()
-                    if not t or re.match(r'^Verses\s+\d+', t, re.IGNORECASE):
-                        raise ValueError("Generic title returned")
-                    e = int(item.get("end", expected_start))
-                    if e < expected_start:
-                        continue
-                    if e > total_verses:
-                        e = total_verses
-                    validated.append({"title": t, "start": expected_start, "end": e})
-                    expected_start = e + 1
-                    if expected_start > total_verses:
-                        break
-                
-                if validated and expected_start <= total_verses:
-                    validated[-1]["end"] = total_verses
-                
-                if validated:
-                    final_sections = enforce_max_chunk_size(validated, max_verses=18)
-                    st.session_state.sections_cache[cache_key] = final_sections
-                    save_json_cache(SECTIONS_CACHE_FILE, st.session_state.sections_cache)
-                    return final_sections
-        except Exception:
-            time.sleep(0.8)
-            continue
-
-    st.error(f"Could not format thematic sections for {book} {chapter}. Please tap retry.")
+    st.error("The reading sections could not be prepared. Try again in a moment.")
+    st.button("Retry reading sections", key=f"retry_sections_{cache_key}")
     st.stop()
 
+
 def format_dropdown_label(sec):
-    v_str = f"v. {sec['start']}–{sec['end']}" if sec['start'] != sec['end'] else f"v. {sec['start']}"
-    return f"{v_str} · {sec['title']}"
+    return f"v. {verse_range(sec['start'], sec['end'])} \u00b7 {sec['title']}"
 
-# --- SELF-VERIFYING DEVOTIONAL ENGINE (GUARANTEED NON-EMPTY) ---
-def get_llama_insight(book, chapter, start_v, end_v, text, previous_context, translation="NASB"):
-    v_range = f"{start_v}–{end_v}" if start_v != end_v else f"{start_v}"
-    num_verses = end_v - start_v + 1
 
-    mid_v = start_v + (num_verses // 2) - 1
-    if mid_v < start_v:
-        mid_v = start_v
-    part1_hint = f"{start_v}–{mid_v}" if start_v != mid_v else f"{start_v}"
-    part2_hint = f"{mid_v + 1}–{end_v}" if (mid_v + 1) != end_v else f"{end_v}"
+@st.cache_resource(show_spinner=False)
+def get_reference_index():
+    try:
+        return load_reference_index()
+    except (OSError, BadZipFile, ValueError):
+        return {}
 
-    if num_verses <= 3:
-        prompt = f"""
-Passage: {book} {chapter}:{v_range} ({translation} Translation)
-Exact Verse Text: "{text}"
-Previous context in this chapter: {previous_context if previous_context else "This is the opening section of the chapter."}
 
-Write a clean, theme-driven devotional breakdown of ONLY {book} {chapter}:{v_range} using this EXACT Markdown template:
+def get_study(book, chapter, verses, translation, start, end, *, lens=None, previous_approach="", overview=False):
+    numbers = (number for number in range(start, end + 1) if verses[number - 1])
+    references = select_references(get_reference_index(), bible_data, book_names.index(book), chapter, numbers)
+    passage = f"{book} {chapter}" if overview else f"{book} {chapter}:{verse_range(start, end)}"
+    context_start = max(1, start - 8)
+    prompt = build_study_prompt(
+        passage, translation, format_verses(verses[start - 1:end], start), references,
+        context=format_verses(verses[context_start - 1:start - 1], context_start),
+        previous_approach=previous_approach, overview=overview, lens=lens,
+    )
+    for attempt in range(2):
+        result = call_groq_safely(prompt, STUDY_SYSTEM_PROMPT, temperature=0.55 if not attempt else 0.35)
+        try:
+            return parse_study(result, references)
+        except ValueError:
+            prompt += "\nReturn valid JSON with at least one plain-text paragraph in notes."
+    raise StudyUnavailable
 
-### The Big Picture: [Short, Compelling Theme Title]
-[2-3 clear sentences setting the scene and connecting to what happened right before this.]
 
-### 1. [Short Sub-Theme Title (Verses {v_range})]
-* **The Context:** [1-2 sentences explaining who is speaking, to whom, and cultural/historical background.]
-* **What Happens:** [1-2 sentences explaining the exact action or dialogue, quoting key phrases directly from the provided {translation} text.]
-* **The Meaning:** [2-3 sentences unpacking the deeper spiritual truth of these verses.]
+def get_prayer_and_application(book, chapter, verses, translation):
+    return call_groq_safely(
+        f"""Write a short devotional response to {book} {chapter} ({translation}).
+        Choose one specific moment or verse. Offer one concrete practice for the coming week,
+        then close with a short, first-person prayer that grows out of that moment.
+        Use plain text paragraphs without headings or a preamble.
 
-### Summary
-* **[Key Point 1]:** [1 punchy sentence]
-* **[Key Point 2]:** [1 punchy sentence]
+        {format_verses(verses)}""",
+        STUDY_SYSTEM_PROMPT, temperature=0.5,
+    )
 
-**Ultimately:** [1 final, memorable sentence summarizing what {book} {chapter}:{v_range} teaches us about following God.]
-"""
-    else:
-        prompt = f"""
-Passage: {book} {chapter}:{v_range} ({translation} Translation)
-Exact Verse Text: "{text}"
-Previous context in this chapter: {previous_context if previous_context else "This is the opening section of the chapter."}
 
-CRITICAL RULES BEFORE WRITING:
-1. Divide {book} {chapter}:{v_range} into TWO sequential, NON-OVERLAPPING verse ranges (e.g., Part 1 = Verses {part1_hint} and Part 2 = Verses {part2_hint}, or wherever the natural shift in speaker/action occurs). NEVER put `({v_range})` on both Part 1 and Part 2!
-2. Identify WHO is speaking and TO WHOM in Part 1 vs. Part 2 (e.g., praying to the Father vs. answering Pharisees vs. healing a man).
-3. Quote ONLY from the Exact Verse Text above (do NOT import quotes from Mark, Luke, or other chapters!).
+def render_scripture(item, book, chapter, translation, verses):
+    start, end = item["start"], item["end"]
+    st.html(f"""
+    <article class="vintage-card">
+        <div class="vintage-label">Scripture \u00b7 {escape(translation)}</div>
+        <h2 class="vintage-subheader">{escape(item['title'])}</h2>
+        <p class="vintage-verse-text">{verse_html(enumerate(verses[start - 1:end], start))}</p>
+        <div class="vintage-ref">{escape(book)} {chapter}:{verse_range(start, end)}</div>
+    </article>
+    """)
 
-Write the devotional breakdown using this EXACT Markdown template (start IMMEDIATELY with `### The Big Picture:`):
 
-### The Big Picture: [Create a Short, Compelling Theme Title]
-[2-3 clear sentences setting the scene. If this is not the first section, smoothly connect it to what happened right before this. Explain the main tension or big idea of these verses.]
+def verse_html(verses):
+    return " ".join(
+        f'<sup class="vintage-verse-num">{number}</sup> {escape(clean_verse_text(text))}'
+        for number, text in verses if text
+    )
 
-### 1. [Distinct Sub-Theme Title for First Half (Verses {start_v}–X)]
-* **The Context:** [1-2 sentences explaining who is involved, who is speaking to whom, and important cultural/historical background for ONLY the first half of the verses.]
-* **What Happens:** [1-2 sentences explaining the action, prayer, or dialogue in ONLY the first half, quoting key {translation} phrases from the text above.]
-* **The Meaning:** [2-3 sentences unpacking the deeper spiritual truth of the first half.]
 
-### 2. [Distinct Sub-Theme Title for Second Half (Verses Y–{end_v})]
-* **The Context:** [1-2 sentences of background or the shift in focus/action in ONLY the second half of the verses.]
-* **What Happens:** [1-2 sentences on the specific action, response, or resolution in ONLY the second half, quoting key {translation} phrases from the text above.]
-* **The Meaning:** [2-3 sentences unpacking the heart of the lesson in the second half.]
+def render_study(study, current_passage, label="Study notes"):
+    tags = {"paragraph": "p", "heading": "h3", "reflection": "p"}
+    blocks = []
+    for kind, body in study["notes"]:
+        tag = tags[kind]
+        style = ' class="study-reflection"' if kind == "reflection" else ""
+        blocks.append(f"<{tag}{style}>{escape(body)}</{tag}>")
+    st.html(f'<section class="insight-card"><div class="vintage-label">{label}</div>{"".join(blocks)}</section>')
 
-### Summary
-* **[Key Contrast or Point 1]:** [1 punchy sentence]
-* **[Key Contrast or Point 2]:** [1 punchy sentence]
+    if study["connections"]:
+        st.markdown("#### Read alongside")
+        for ref, explanation in study["connections"]:
+            with st.expander(ref.label):
+                reason = f"<p>{escape(explanation)}</p>" if explanation else ""
+                st.html(f"""
+                <div class="vintage-label">From {escape(current_passage)}:{ref.from_verse}</div>
+                {reason}
+                <blockquote class="crossref-reading"><p>{verse_html(ref.verses)}</p>
+                <div class="vintage-ref">{escape(ref.label)} \u00b7 KJV</div></blockquote>
+                """)
 
-**Ultimately:** [1 final, memorable sentence summarizing what {book} {chapter}:{v_range} teaches us about following God.]
-"""
 
-    for attempt in range(4):
-        result = call_groq_safely(prompt, temperature=0.25 + (attempt * 0.05))
-        if result and "###" in result and "What Happens" in result and len(result.strip()) > 150:
-            return result
-        time.sleep(0.8)
+def begin_section(section, lens):
+    st.session_state.history.append({**section, "lens": lens, "pending": True, "study": None})
+    st.session_state.current_chunk += 1
 
-    return call_groq_safely(prompt, temperature=0.3)
-
-def get_chapter_summary(book, chapter, full_chapter_text):
-    prompt = f"""
-We just finished reading all of {book} Chapter {chapter}.
-Full chapter text: "{full_chapter_text}"
-
-Provide a clean, minimalistic "Big Picture Chapter Summary" using this EXACT Markdown structure (no intro chatter):
-
-### The Big Picture of {book} {chapter}
-[2-3 sentences explaining the overarching message and flow of the entire chapter from start to finish.]
-
-### Major Themes We Saw
-* **1. [Theme 1]:** [1-2 clear sentences tying back to specific moments in the chapter.]
-* **2. [Theme 2]:** [1-2 clear sentences.]
-* **3. [Theme 3]:** [1-2 clear sentences.]
-
-**The Ultimate Takeaway:** [1 powerful closing sentence that captures the heart of {book} {chapter}.]
-"""
-    return call_groq_safely(prompt)
-
-def get_prayer_and_application(book, chapter, full_chapter_text):
-    prompt = f"""
-Passage: {book} Chapter {chapter}
-Full text: "{full_chapter_text}"
-
-Write a personal, practical guide on how to pray over this chapter and integrate it into daily life. Use this EXACT Markdown template (no intro chatter):
-
-### 1. [Practical Theme 1 Title]
-* **The Heart Check:** [1-2 piercing, honest questions to ask myself based on this chapter.]
-* **How to Apply It:** [1 specific, concrete action I can take this week.]
-* **How to Pray:** > *"[A sincere, 2-3 sentence first-person prayer]"*
-
-### 2. [Practical Theme 2 Title]
-* **The Heart Check:** [1-2 honest questions to ask myself.]
-* **How to Apply It:** [1 specific, concrete action for this week.]
-* **How to Pray:** > *"[A sincere, 2-3 sentence first-person prayer]"*
-
-### 3. [Practical Theme 3 Title]
-* **The Heart Check:** [1-2 honest questions to ask myself.]
-* **How to Apply It:** [1 specific, concrete action for this week.]
-* **How to Pray:** > *"[A sincere, 2-3 sentence first-person prayer]"*
-
----
-### A Simple 1-Minute Prayer to Start Your Day
-> **"[A unified, powerful 4-sentence daily prayer weaving all three themes of {book} {chapter} together. Amen.]"**
-"""
-    return call_groq_safely(prompt)
-
-TRANSLATION_OPTIONS = ["NASB", "ESV", "BSB", "KJV"]
 
 # --- VIEW 1: WELCOME / LANDING SCREEN ---
 if not st.session_state.study_started:
@@ -644,13 +760,13 @@ if not st.session_state.study_started:
     """, unsafe_allow_html=True)
 
     if not has_api_key:
-        input_key = st.text_input("Enter Groq API Key to Begin:", type="password")
-        if input_key:
+        input_key = st.text_input("Enter Groq API Key to Begin:", type="password", max_chars=300)
+        if input_key.strip():
             st.session_state.user_api_key = input_key.strip()
             st.rerun()
         st.stop()
 
-    t_idx = TRANSLATION_OPTIONS.index(st.session_state.translation) if st.session_state.translation in TRANSLATION_OPTIONS else 0
+    t_idx = TRANSLATION_OPTIONS.index(st.session_state.translation)
     chosen_trans = st.selectbox("Translation", TRANSLATION_OPTIONS, index=t_idx)
 
     default_book_idx = book_names.index(st.session_state.selected_book_name) if st.session_state.selected_book_name in book_names else 39
@@ -661,16 +777,20 @@ if not st.session_state.study_started:
     default_chap_idx = min(st.session_state.selected_chapter_num - 1, num_chaps - 1)
     chosen_chap_num = st.selectbox("Chapter", range(1, num_chaps + 1), index=max(0, default_chap_idx))
 
-    with st.spinner(f"Loading {chosen_trans} text & thematic sections for {chosen_book_name} {chosen_chap_num}..."):
-        chap_verses = get_chapter_verses(chosen_book_name, chosen_chap_num, chosen_trans)
-        preview_sections = get_chapter_sections(chosen_book_name, chosen_chap_num, chap_verses)
+    chap_verses, preview_translation = get_chapter_verses(chosen_book_name, chosen_chap_num, chosen_trans)
+    if preview_translation != chosen_trans:
+        st.caption(f"{chosen_trans} is temporarily unavailable for this chapter. Using KJV.")
+    preview_sections = get_chapter_sections(chosen_book_name, chosen_chap_num, chap_verses)
 
     section_labels = [format_dropdown_label(s) for s in preview_sections]
     chosen_sec_label = st.selectbox("Starting Section", section_labels, index=0)
     chosen_sec_idx = section_labels.index(chosen_sec_label)
 
     if st.button("Open Scripture  →", use_container_width=True):
-        save_reading_progress(chosen_book_name, chosen_chap_num, chosen_sec_idx, chosen_trans)
+        save_reading_progress(
+            chosen_book_name, chosen_chap_num, chosen_sec_idx, chosen_trans,
+            chapter_text=(chap_verses, preview_translation),
+        )
         st.rerun()
     st.stop()
 
@@ -682,15 +802,16 @@ selected_book = next(b for b in bible_data if b['name'] == selected_book_name)
 
 if not has_api_key:
     with st.expander("🔑 Enter Groq API Key", expanded=True):
-        input_key = st.text_input("Groq API Key:", type="password")
-        if input_key:
+        input_key = st.text_input("Groq API Key:", type="password", max_chars=300)
+        if input_key.strip():
             st.session_state.user_api_key = input_key.strip()
             st.rerun()
     st.stop()
 
-with st.spinner(f"Preparing {selected_book_name} {selected_chapter_num} ({current_trans})..."):
-    verses = get_chapter_verses(selected_book_name, selected_chapter_num, current_trans)
-    sections = get_chapter_sections(selected_book_name, selected_chapter_num, verses)
+if "active_chapter_text" not in st.session_state:
+    st.session_state.active_chapter_text = get_chapter_verses(selected_book_name, selected_chapter_num, current_trans)
+verses, actual_translation = st.session_state.active_chapter_text
+sections = get_chapter_sections(selected_book_name, selected_chapter_num, verses)
 total_chunks = len(sections)
 
 # --- TOP PASSAGE & SECTION SELECTOR ---
@@ -698,7 +819,7 @@ with st.expander("📖 Select Book, Chapter & Starting Section", expanded=False)
     if st.session_state.best_model:
         st.caption(f"Active Flagship Model: `{st.session_state.best_model}`")
 
-    t_idx = TRANSLATION_OPTIONS.index(current_trans) if current_trans in TRANSLATION_OPTIONS else 0
+    t_idx = TRANSLATION_OPTIONS.index(current_trans)
     new_trans = st.selectbox("Translation", TRANSLATION_OPTIONS, index=t_idx, key="nav_trans")
 
     b_idx = book_names.index(selected_book_name)
@@ -710,124 +831,109 @@ with st.expander("📖 Select Book, Chapter & Starting Section", expanded=False)
     c_idx = min(max(0, c_idx), new_num_chapters - 1)
     new_chapter_num = st.selectbox("Chapter", range(1, new_num_chapters + 1), index=c_idx, key="nav_chap")
     
-    nav_verses = get_chapter_verses(new_book_name, new_chapter_num, new_trans)
+    if (new_book_name, new_chapter_num, new_trans) == (selected_book_name, selected_chapter_num, current_trans):
+        nav_verses, nav_translation = verses, actual_translation
+    else:
+        nav_verses, nav_translation = get_chapter_verses(new_book_name, new_chapter_num, new_trans)
     nav_sections = get_chapter_sections(new_book_name, new_chapter_num, nav_verses)
     nav_section_labels = [format_dropdown_label(s) for s in nav_sections]
     selected_nav_sec = st.selectbox("Start at Section", nav_section_labels, index=0, key="nav_sec")
     selected_nav_sec_idx = nav_section_labels.index(selected_nav_sec)
     
     if st.button("Begin / Jump to Section", use_container_width=True):
-        save_reading_progress(new_book_name, new_chapter_num, selected_nav_sec_idx, new_trans)
+        save_reading_progress(
+            new_book_name, new_chapter_num, selected_nav_sec_idx, new_trans,
+            chapter_text=(nav_verses, nav_translation),
+        )
         st.rerun()
 
-# --- CHAPTER SUBHEADER ---
-st.markdown(f"<h2 style='text-align: center; margin-top: 15px; margin-bottom: 20px; font-style: italic;'>{selected_book_name} · Chapter {selected_chapter_num} <span style='font-size: 1rem; font-style: normal; color: #8C735B;'>({current_trans})</span></h2>", unsafe_allow_html=True)
+# --- READING & STUDY ---
+passage_name = f"{selected_book_name} {selected_chapter_num}"
+st.html(f"""
+<h2 style="text-align: center; margin-bottom: 1rem; font-style: italic;">
+    {escape(passage_name)} <span class="vintage-ref">{escape(actual_translation)}</span>
+</h2>
+""")
+if actual_translation != current_trans:
+    st.caption(f"{current_trans} is temporarily unavailable for this chapter. Showing KJV.")
 
-# --- DISPLAY VINTAGE CARDS & STUDY NOTES ---
-for item in st.session_state.history:
-    st.markdown(f"""
-    <div class="vintage-card">
-        <div class="vintage-label">SCRIPTURE READING · {current_trans}</div>
-        <div class="vintage-subheader">{item['title']}</div>
-        <div class="vintage-verse-text">{item['html_text']}</div>
-        <div class="vintage-ref">{selected_book_name.upper()} {selected_chapter_num}:{item['range']} ({current_trans})</div>
-    </div>
-    """, unsafe_allow_html=True)
-    
-    st.markdown("""
-    <div class="insight-card">
-        <div class="vintage-label" style="margin-bottom: 6px;">STUDY NOTES & INSIGHTS</div>
-    """, unsafe_allow_html=True)
-    st.markdown(item['insight'])
-    st.markdown("</div>", unsafe_allow_html=True)
+history = st.session_state.history
+remaining = total_chunks - st.session_state.current_chunk
+sections_to_read = len(history) + remaining
+st.progress(
+    len(history) / sections_to_read,
+    text=f"{len(history)} of {sections_to_read} sections read",
+)
 
-# --- NEXT THEMATIC SECTION BUTTON ---
-if st.session_state.current_chunk < total_chunks:
-    idx = st.session_state.current_chunk
-    current_sec = sections[idx]
-    sec_title = current_sec['title']
-    start_v = current_sec['start']
-    end_v = min(current_sec['end'], len(verses))
-    v_range = f"{start_v}–{end_v}" if start_v != end_v else f"{start_v}"
-    
-    current_verses = verses[start_v - 1 : end_v]
-    plain_text = " ".join([f"({start_v + i}) {v}" for i, v in enumerate(current_verses)])
-    html_text = " ".join([f"<span class='vintage-verse-num'>{start_v + i}</span>{v}" for i, v in enumerate(current_verses)])
-    
-    if st.button(f"Read v. {v_range} · {sec_title}  →", use_container_width=True):
-        with st.spinner(f"Studying {selected_book_name} {selected_chapter_num}:{v_range}..."):
-            if st.session_state.history:
-                prev_summary = " | ".join([f"Verses {h['range']}: {h.get('plain_text', '')}" for h in st.session_state.history[-2:]])
-            elif start_v > 1:
-                earlier_v = verses[:start_v - 1]
-                prev_summary = "Earlier in this chapter: " + " ".join([f"({i+1}) {v}" for i, v in enumerate(earlier_v[-10:])])
-            else:
-                prev_summary = ""
-                
-            insight = get_llama_insight(
-                selected_book_name,
-                selected_chapter_num,
-                start_v,
-                end_v,
-                plain_text,
-                prev_summary,
-                current_trans
-            )
-            
-            st.session_state.history.append({
-                "title": sec_title,
-                "range": v_range,
-                "plain_text": plain_text,
-                "html_text": html_text,
-                "insight": insight
-            })
-            st.session_state.current_chunk += 1
-            st.rerun()
+previous_approach = ""
+for index, item in enumerate(history):
+    render_scripture(item, selected_book_name, selected_chapter_num, actual_translation, verses)
+    if item.get("pending"):
+        item["pending"] = False
+        with study_loading(f"Preparing study notes for {passage_name}:{verse_range(item['start'], item['end'])}"):
+            try:
+                item["study"] = get_study(
+                    selected_book_name, selected_chapter_num, verses, actual_translation, item["start"], item["end"],
+                    lens=item["lens"], previous_approach=previous_approach,
+                )
+            except StudyUnavailable:
+                pass
 
-# --- END OF CHAPTER: BIG PICTURE SUMMARY + PRAYER & BOTTOM NAVIGATION ---
+    if item["study"]:
+        render_study(item["study"], passage_name)
+        previous_approach = item["study"]["approach"] or previous_approach
+    else:
+        st.warning("Study notes are temporarily unavailable for this section.")
+        st.button("Retry study notes", key=f"retry_notes_{index}", on_click=item.update, kwargs={"pending": True})
+
+if remaining:
+    section = sections[st.session_state.current_chunk]
+    lens = st.selectbox(
+        "Study lens", STUDY_LENSES, key="study_lens",
+        help="Choose what to focus on in the next study note.",
+    )
+    st.button(
+        f"Read {format_dropdown_label(section)}  \u2192",
+        use_container_width=True, on_click=begin_section, args=(section, lens),
+    )
 else:
-    st.markdown("<div style='text-align: center; margin: 24px 0 12px 0; font-family: Cormorant Garamond, serif; font-size: 1.4rem; color: #6E4B2A;'>— Chapter Complete —</div>", unsafe_allow_html=True)
-    
-    if not st.session_state.chapter_summary:
-        with st.spinner("Synthesizing the Big Picture of the chapter..."):
-            full_text = " ".join(verses)
-            st.session_state.chapter_summary = get_chapter_summary(selected_book_name, selected_chapter_num, full_text)
-            st.rerun()
-            
+    st.html('<div class="chapter-complete">Chapter complete</div>')
+
+    if not st.session_state.chapter_summary and not st.session_state.get("summary_failed"):
+        with study_loading(f"Putting {passage_name} together"):
+            try:
+                st.session_state.chapter_summary = get_study(
+                    selected_book_name, selected_chapter_num, verses, actual_translation,
+                    1, len(verses), previous_approach=previous_approach, overview=True,
+                )
+            except StudyUnavailable:
+                st.session_state.summary_failed = True
+
     if st.session_state.chapter_summary:
-        st.markdown("""
-        <div class="vintage-card">
-            <div class="vintage-label">CHAPTER OVERVIEW</div>
-            <h2 style="margin-top: 0; margin-bottom: 4px;">The Big Picture Summary</h2>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown('<div class="insight-card">', unsafe_allow_html=True)
-        st.markdown(st.session_state.chapter_summary)
-        st.markdown('</div>', unsafe_allow_html=True)
-    
-    if not st.session_state.prayer_generated:
-        if st.button("🙏 How can I pray over & apply this chapter?", use_container_width=True):
-            with st.spinner("Preparing your personal prayer & application guide..."):
-                full_text = " ".join(verses)
-                prayer_guide = get_prayer_and_application(selected_book_name, selected_chapter_num, full_text)
-                st.session_state.prayer_guide = prayer_guide
+        render_study(st.session_state.chapter_summary, passage_name, "Chapter overview")
+    else:
+        st.warning("The chapter overview is temporarily unavailable.")
+        st.button(
+            "Retry chapter overview", on_click=st.session_state.update, kwargs={"summary_failed": False},
+        )
+
+    if not st.session_state.prayer_generated and st.button("Pray and apply", use_container_width=True):
+        with study_loading(f"Preparing a prayer for {passage_name}"):
+            try:
+                st.session_state.prayer_guide = get_prayer_and_application(
+                    selected_book_name, selected_chapter_num, verses, actual_translation,
+                )
                 st.session_state.prayer_generated = True
-                st.rerun()
-                
+            except StudyUnavailable:
+                st.warning("The prayer guide is temporarily unavailable. Try again in a moment.")
+
     if st.session_state.prayer_generated:
-        st.markdown("""
-        <div class="vintage-card">
-            <div class="vintage-label">DEVOTIONAL & APPLICATION</div>
-            <h2 style="margin-top: 0; margin-bottom: 4px;">Integrating the Word</h2>
-        </div>
-        """, unsafe_allow_html=True)
-        
-        st.markdown('<div class="insight-card">', unsafe_allow_html=True)
-        st.markdown(st.session_state.prayer_guide)
-        st.markdown('</div>', unsafe_allow_html=True)
+        paragraphs = re.split(r"\n\s*\n", st.session_state.prayer_guide)
+        prayer_html = "".join(f"<p>{escape(paragraph.strip())}</p>" for paragraph in paragraphs if paragraph.strip())
+        st.html(f'<section class="insight-card"><h3>Pray and apply</h3>{prayer_html}</section>')
 
     # --- BOTTOM CHAPTER ADVANCE & RESET CONTROLS (FOR MOBILE) ---
-    st.markdown("<hr style='border: none; border-top: 1px solid #E6D2B5; margin: 28px 0 18px 0;'>", unsafe_allow_html=True)
+    st.html("<hr style='border: none; border-top: 1px solid #E6D2B5; margin: 28px 0 18px 0;'>")
     
     num_chapters_in_book = len(selected_book['chapters'])
     current_book_idx = book_names.index(selected_book_name)
@@ -857,3 +963,9 @@ else:
             st.session_state.study_started = False
             st.query_params.clear()
             st.rerun()
+
+
+if any(item["study"] and item["study"]["connections"] for item in history) or (
+    st.session_state.chapter_summary and st.session_state.chapter_summary["connections"]
+):
+    st.caption("Cross-reference data from [OpenBible.info](https://www.openbible.info/labs/cross-references/).")
